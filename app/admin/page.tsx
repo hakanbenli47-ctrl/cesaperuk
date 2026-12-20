@@ -41,6 +41,15 @@ export default function AdminPage() {
   const [kategoriId, setKategoriId] = useState("")
   const [files, setFiles] = useState<File[]>([])
   const [loading, setLoading] = useState(false)
+  const [duzenleme, setDuzenleme] = useState<{
+    id: string
+    ad: string
+    fiyat: string
+    aciklama: string
+    gorseller: string[]
+  } | null>(null)
+  const [duzenlemeDosyalari, setDuzenlemeDosyalari] = useState<File[]>([])
+  const [duzenlemeLoading, setDuzenlemeLoading] = useState(false)
   const [urunler, setUrunler] = useState<Urun[]>([])
   const [gorselIndexleri, setGorselIndexleri] = useState<{ [key: string]: number }>({})
 
@@ -100,12 +109,12 @@ export default function AdminPage() {
     }
   }
 
-  const gorselYukle = async () => {
-    if (files.length === 0) return null
+  const gorselYukle = async (yuklenecekDosyalar: File[] = files) => {
+    if (yuklenecekDosyalar.length === 0) return null
 
     const yuklenenGorseller: string[] = []
 
-    for (const file of files) {
+    for (const file of yuklenecekDosyalar) {
       const temizIsim = file.name
         .replace(/\s+/g, "-")
         .replace(/[^\w.-]/g, "")
@@ -219,6 +228,75 @@ export default function AdminPage() {
       setKategoriId("")
       setFiles([])
       verileriGetir()
+    }
+  }
+
+  const urunDuzenle = (urun: Urun) => {
+    setDuzenleme({
+      id: urun.id,
+      ad: urun.ad,
+      fiyat: String(urun.fiyat),
+      aciklama: urun.aciklama || "",
+      gorseller: (urun.gorseller?.length ? urun.gorseller : [urun.gorsel]).filter(Boolean),
+    })
+    setDuzenlemeDosyalari([])
+  }
+
+  const duzenlemeyiKapat = () => {
+    setDuzenleme(null)
+    setDuzenlemeDosyalari([])
+  }
+
+  const urunGuncelle = async () => {
+    if (!duzenleme || duzenlemeLoading) return
+
+    const yeniFiyat = Number(duzenleme.fiyat)
+    if (!duzenleme.ad.trim() || !duzenleme.aciklama.trim() ||
+        !duzenleme.fiyat.trim() || !Number.isFinite(yeniFiyat) || yeniFiyat < 0) {
+      return alert("Ürün adı, açıklaması ve geçerli bir fiyat girin")
+    }
+
+    const toplamGorsel = duzenleme.gorseller.length + duzenlemeDosyalari.length
+    if (toplamGorsel < 1 || toplamGorsel > 5) {
+      return alert("En az 1, en fazla 5 fotoğraf olmalıdır")
+    }
+
+    setDuzenlemeLoading(true)
+
+    try {
+      let gorseller = [...duzenleme.gorseller]
+      if (duzenlemeDosyalari.length > 0) {
+        const yeniGorseller = await gorselYukle(duzenlemeDosyalari)
+        if (!yeniGorseller) return
+        gorseller = [...gorseller, ...yeniGorseller]
+      }
+
+      const { error } = await supabase
+        .from("urunler")
+        .update({
+          ad: duzenleme.ad.trim(),
+          aciklama: duzenleme.aciklama.trim(),
+          fiyat: yeniFiyat,
+          gorsel: gorseller[0],
+          gorseller,
+        })
+        .eq("id", duzenleme.id)
+        .select("id")
+        .single()
+
+      if (error) {
+        alert("Ürün güncellenemedi: " + error.message)
+        return
+      }
+
+      setGorselIndexleri((prev) => ({ ...prev, [duzenleme.id]: 0 }))
+      duzenlemeyiKapat()
+      await verileriGetir()
+      alert("Ürün başarıyla güncellendi")
+    } catch (error) {
+      alert("Ürün güncellenemedi: " + (error instanceof Error ? error.message : String(error)))
+    } finally {
+      setDuzenlemeLoading(false)
     }
   }
 
@@ -572,6 +650,14 @@ export default function AdminPage() {
                       </p>
                     </div>
 
+                    <div className="flex flex-col gap-2 shrink-0 self-start">
+                    <button
+                      type="button"
+                      onClick={() => urunDuzenle(u)}
+                      className="px-2 py-2 text-xs font-bold bg-blue-50 text-blue-600 rounded-xl hover:bg-blue-600 hover:text-white transition-all"
+                    >
+                      Düzenle
+                    </button>
                     <button
                       onClick={() => urunSil(u.id, u.gorsel, u.gorseller)}
                       className="w-10 h-10 flex items-center justify-center bg-red-50 text-red-500 rounded-xl hover:bg-red-500 hover:text-white transition-all active:scale-90 shrink-0 self-start"
@@ -580,6 +666,7 @@ export default function AdminPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                       </svg>
                     </button>
+                    </div>
                   </div>
                 )
               })
@@ -587,6 +674,99 @@ export default function AdminPage() {
           </div>
         </div>
       </div>
+
+      {duzenleme && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="urun-duzenleme-baslik"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-white rounded-3xl p-6 shadow-xl"
+          >
+            <div className="flex items-center justify-between gap-3 mb-5">
+              <h2 id="urun-duzenleme-baslik" className="text-lg font-black text-zinc-900">Ürünü Düzenle</h2>
+              <button type="button" disabled={duzenlemeLoading} onClick={duzenlemeyiKapat} className="text-sm font-bold text-zinc-500 disabled:opacity-50">Kapat</button>
+            </div>
+            <fieldset disabled={duzenlemeLoading} className="space-y-4 disabled:opacity-70">
+              <label className="block space-y-1 text-xs font-bold text-zinc-600">
+                Ürün adı
+                <input
+                  value={duzenleme.ad}
+                  onChange={(e) => setDuzenleme((prev) => prev && { ...prev, ad: e.target.value })}
+                  className="w-full px-4 py-3 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-800 text-sm"
+                />
+              </label>
+              <label className="block space-y-1 text-xs font-bold text-zinc-600">
+                Açıklama
+                <textarea
+                  value={duzenleme.aciklama}
+                  onChange={(e) => setDuzenleme((prev) => prev && { ...prev, aciklama: e.target.value })}
+                  rows={4}
+                  className="w-full px-4 py-3 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-800 text-sm"
+                />
+              </label>
+              <label className="block space-y-1 text-xs font-bold text-zinc-600">
+                Fiyat (₺)
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={duzenleme.fiyat}
+                  onChange={(e) => setDuzenleme((prev) => prev && { ...prev, fiyat: e.target.value })}
+                  className="w-full px-4 py-3 bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-800 text-sm"
+                />
+              </label>
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-zinc-600">Fotoğraflar ({duzenleme.gorseller.length + duzenlemeDosyalari.length}/5)</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {duzenleme.gorseller.map((url, index) => (
+                    <div key={url + index} className="space-y-1">
+                      <img src={url} alt={`Ürün fotoğrafı ${index + 1}`} className="w-full h-24 object-cover rounded-xl" />
+                      <button
+                        type="button"
+                        onClick={() => setDuzenleme((prev) => prev && { ...prev, gorseller: prev.gorseller.filter((_, i) => i !== index) })}
+                        className="w-full py-1 text-xs font-bold text-red-600 bg-red-50 rounded-lg"
+                      >
+                        Kaldır
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                {duzenlemeDosyalari.map((file, index) => (
+                  <div key={file.name + index} className="flex items-center justify-between gap-2 text-xs text-zinc-600">
+                    <span className="truncate">{file.name}</span>
+                    <button type="button" onClick={() => setDuzenlemeDosyalari((prev) => prev.filter((_, i) => i !== index))} className="shrink-0 text-red-600 font-bold">Kaldır</button>
+                  </div>
+                ))}
+                <label className="block cursor-pointer border-2 border-dashed border-zinc-200 rounded-xl p-3 text-center text-xs font-bold text-blue-600">
+                  Yeni fotoğraf ekle
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*"
+                    className="hidden"
+                    disabled={duzenleme.gorseller.length + duzenlemeDosyalari.length >= 5}
+                    onChange={(e) => {
+                      const secilen = Array.from(e.target.files || [])
+                      const kalan = Math.max(0, 5 - duzenleme.gorseller.length)
+                      setDuzenlemeDosyalari((prev) => [...prev, ...secilen].slice(0, kalan))
+                      e.target.value = ""
+                    }}
+                  />
+                </label>
+                <p className="text-xs text-zinc-500">Kaldırılmayan fotoğraflar korunur. İlk fotoğraf kapak olarak kullanılır.</p>
+              </div>
+              <button
+                type="button"
+                onClick={urunGuncelle}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white py-4 rounded-2xl font-black text-sm disabled:opacity-50"
+              >
+                {duzenlemeLoading ? "Kaydediliyor..." : "Değişiklikleri Kaydet"}
+              </button>
+            </fieldset>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
